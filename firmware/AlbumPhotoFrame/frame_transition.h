@@ -3,8 +3,8 @@
 #include <stddef.h>
 
 static const size_t FRAME_PIXEL_COUNT = 800u * 480u;
-// Eight synchronized steps give a short fade; use 1 for clean instant changes.
-static const int FRAME_FADE_STEPS = 8;
+// Legacy blend utility; the display now presents one complete image per change.
+static const int FRAME_FADE_STEPS = 1;
 
 // Interpolate each RGB565 channel separately: no carries between colors.
 static inline void frame_blend_rgb565(const uint16_t *old_pixels,

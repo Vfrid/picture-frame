@@ -4,14 +4,12 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <esp_lcd_panel_rgb.h>
-#include <esp_heap_caps.h>
 
 
 using namespace esp_panel::drivers;
 static LCD *frame_lcd = nullptr;
 static uint16_t *frame_buffers[2] = {nullptr, nullptr};
 static int visible_buffer = 0;
-static bool photo_visible = false;
 static bool sync_ok = true;
 static StaticSemaphore_t vsync_storage;
 static SemaphoreHandle_t vsync_events = nullptr;
@@ -180,33 +178,24 @@ void waveshare_lcd_init(void)
     ESP_ERROR_CHECK(esp_lcd_rgb_panel_register_event_callbacks(
         lcd->getRefreshPanelHandle(), &callbacks, nullptr));
     visible_buffer = 0;
-    photo_visible = false;
     sync_ok = true;
-    Serial.println("Double-buffered display ready (soft photo transitions)");
+    Serial.println("Double-buffered display ready (instant photo changes)");
 }
 
 bool waveshare_lcd_show(const uint16_t *pixels)
 {
     if (!frame_lcd || !pixels || !frame_buffers[0] || !frame_buffers[1] || !sync_ok) return false;
 
-    // Keep an unchanging copy of the old photo while alternating driver buffers.
-    // If the extra allocation fails, a synchronized clean cut still works.
-    uint16_t *previous = photo_visible ? static_cast<uint16_t *>(heap_caps_malloc(
-        FRAME_PIXEL_COUNT * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;
-    if (previous) memcpy(previous, frame_buffers[visible_buffer], FRAME_PIXEL_COUNT * sizeof(uint16_t));
-    const int steps = previous ? FRAME_FADE_STEPS : 1;
-    bool ok = true;
-    for (int step = 1; step <= steps; ++step) {
-        const int next = 1 - visible_buffer;
-        if (step == steps) {
-            memcpy(frame_buffers[next], pixels, FRAME_PIXEL_COUNT * sizeof(uint16_t));
-        } else {
-            frame_blend_rgb565(previous, pixels, frame_buffers[next], FRAME_PIXEL_COUNT,
-                               static_cast<unsigned>(step * 256 / steps));
-        }
-        if (!present_buffer(next)) { ok = false; break; }
+    // Prepare only the inactive buffer while the old photo stays on screen.
+    // Short copy bursts and scheduler yields reduce competition with RGB refill
+    // and Wi-Fi tasks. No intermediate/blended images are ever presented.
+    const int next = 1 - visible_buffer;
+    const size_t burst_pixels = EXAMPLE_LCD_WIDTH * 8u;
+    for (size_t offset = 0; offset < FRAME_PIXEL_COUNT; offset += burst_pixels) {
+        const size_t remaining = FRAME_PIXEL_COUNT - offset;
+        const size_t count = remaining < burst_pixels ? remaining : burst_pixels;
+        memcpy(frame_buffers[next] + offset, pixels + offset, count * sizeof(uint16_t));
+        delay(1);
     }
-    free(previous);
-    if (ok) photo_visible = true;
-    return ok;
+    return present_buffer(next);
 }
