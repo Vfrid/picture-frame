@@ -25,3 +25,11 @@ from your website. If missing JPEGDEC.h, install JPEGDEC by Larry Bank.
 
 Display setup and JPEG decoding follow the successful WiFiPhotoFrame test. The
 frame authorization header and album feed are new and need testing on your board.
+
+Photo changes use two driver frame buffers, native VSYNC synchronization, and an
+8-step RGB565 fade. The first photo appears directly from black. If optional fade
+memory is unavailable, the update uses a synchronized instant switch instead.
+Set FRAME_FADE_STEPS to 1 in frame_transition.h for instant changes.
+A display-sync timeout stops further writes until RESET, to avoid unsafe buffer
+reuse. Existing fixed lines on the panel may have a separate cause; this change
+addresses transitions and does not establish whether the panel is damaged.
