@@ -33,3 +33,7 @@ fences prevent early reuse of a previous scan buffer.
 If synchronization times out, further display writes stop until RESET.
 Fixed lines that persist across images may have a separate panel/timing cause.
 This firmware change requires compilation and testing on the actual board.
+
+The RGB pixel clock is 12 MHz. The frame owner verified that reducing it from
+16 MHz stopped the occasional top-edge strip wrapping to the bottom. Preserve
+this setting together with the instant-switch display update.

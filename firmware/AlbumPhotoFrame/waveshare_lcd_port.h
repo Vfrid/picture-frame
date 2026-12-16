@@ -32,7 +32,7 @@
 #define EXAMPLE_LCD_RGB_DATA_WIDTH              (16)  // Width of RGB data
 #define EXAMPLE_LCD_RGB_COLOR_BITS          (16)    // |      24      |      16       |
 
-#define EXAMPLE_LCD_RGB_TIMING_FREQ_HZ          (16 * 1000 * 1000) // RGB timing frequency
+#define EXAMPLE_LCD_RGB_TIMING_FREQ_HZ          (12 * 1000 * 1000) // 12 MHz: verified on this frame to prevent image wrapping
 #define EXAMPLE_LCD_RGB_TIMING_HPW              (4)   // Horizontal pulse width
 #define EXAMPLE_LCD_RGB_TIMING_HBP              (8)   // Horizontal back porch
 #define EXAMPLE_LCD_RGB_TIMING_HFP              (8)   // Horizontal front porch
