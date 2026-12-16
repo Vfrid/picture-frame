@@ -1,0 +1,5 @@
+project_id = "picture-frame"
+[functions.frame-api]
+# Both user JWTs and a separate device token are validated inside the function.
+verify_jwt = false
+entrypoint = "./functions/frame-api/index.ts"

@@ -1,0 +1,7 @@
+node_modules/
+supabase/.temp/
+.env
+.env.*
+*.zip
+firmware/**/config.h
+.DS_Store

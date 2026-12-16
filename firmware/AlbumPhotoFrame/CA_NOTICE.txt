@@ -1,0 +1,9 @@
+The github_ca.h certificate bundle contains Mozilla CA certificate data.
+Source: https://curl.se/ca/cacert.pem
+Mozilla certificate data dated 2026-12-03, retrieved 2026-12-16.
+License: Mozilla Public License 2.0 (MPL-2.0.txt).
+Source information: https://curl.se/docs/caextract.html
+Converted to the compact ESP-IDF bundle format using the unmodified utility:
+https://github.com/espressif/esp-idf/blob/v5.1.4/components/mbedtls/esp_crt_bundle/gen_crt_bundle.py
+The bundle contains 113 root certificates. TLS certificate and hostname checks
+remain enabled. The board synchronizes its clock via NTP before HTTPS requests.
