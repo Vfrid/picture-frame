@@ -1,7 +1,7 @@
 (async()=>{
 await FrameAuth.ready;
 
-const $=id=>document.getElementById(id);let snapshot=null,selected=null,photos=[],busy=false,nameMode='create',toastTimer,loadVersion=0,view='home';
+const $=id=>document.getElementById(id);let snapshot=null,selected=null,photos=[],busy=false,nameMode='create',toastTimer,loadVersion=0,view='home',selectedMode=null;
 const coverCache=new Map();
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function notify(message,error=false){$('toast').textContent=message;$('toast').className='toast'+(error?' error':'');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),6500);}
@@ -12,17 +12,32 @@ const current=()=>snapshot?.albums.find(a=>a.id===selected);
 function renderStatus(){const d=snapshot.device,seconds=d?(Date.now()-Date.parse(d.last_seen))/1000:Infinity,online=seconds<60;$('statusDot').className='dot'+(online?' online':'');$('statusText').textContent=online?'Frame connected':d?'Frame is offline':'Not connected yet';$('statusHint').textContent=online?'Checking for photos every 15 seconds.':d?'Last seen '+new Date(d.last_seen).toLocaleString():'Connect your frame once to get started.';const active=snapshot.albums.find(a=>a.id===snapshot.activeAlbumId);$('activeName').textContent=active?active.name:'None selected';$('duration').value=String(snapshot.intervalSeconds);const isActive=snapshot.mode!=='todo'&&selected&&selected===snapshot.activeAlbumId;$('useAlbum').disabled=!current()||!photos.length||isActive;$('useAlbum').textContent=isActive?'This album is on the frame':'Display this album';}
 function albumUpdatedLabel(album){if(!album)return '';const date=album.updated_at?new Date(album.updated_at):null;if(!date||!Number.isFinite(date.getTime()))return ' · Last updated: not recorded yet';return ' · Last updated: '+date.toLocaleString(undefined,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});}
 
-function setView(next){if(busy)return;view=next;applyView();if(next==='todo')reloadTodo().catch(e=>notify(e.message,true));if(next==='home'&&snapshot){renderHome();refreshCovers(loadVersion);}}
+function todoHome(){return view==='home'&&selectedMode==='todo';}
+function renderSidebar(){
+ const todo=selectedMode==='todo';$('collectionLabel').textContent=todo?'Your lists':'Your albums';
+ const rows=todo?(todoState?.lists||[]):(snapshot?.albums||[]);
+ $('albumNav').innerHTML=rows.length?rows.map(row=>'<button '+(todo?'data-todo-list':'data-album')+'="'+esc(row.id)+'" class="'+(row.id===(todo?todoSelected:selected)?'selected':'')+'"><span>'+esc(row.name)+'</span><span class="count">'+(todo?row.item_count:row.photo_count)+'</span></button>').join(''):'<span class="note">'+(todo?'No lists yet':'No albums yet')+'</span>';
+}
+function setView(next){if(busy||todoBusy)return;view=next;applyView();if(todoHome())reloadTodo().catch(e=>notify(e.message,true));else if(next==='home'&&snapshot){renderHome();refreshCovers(loadVersion);}}
+async function selectMode(mode){
+ if(busy||todoBusy)return;
+ try{if(selectedMode!==mode)await api('/api/settings',{method:'PATCH',body:{mode}});selectedMode=mode;view='home';await reload();}
+ catch(e){notify(e.message,true);}
+}
 function applyView(){
- const ready=!!snapshot;
- $('albumIntro').classList.toggle('hidden',view==='modes'||view==='todo');
- $('albumHome').classList.toggle('hidden',!ready||view!=='home');
+ const ready=!!snapshot,todo=todoHome();
+ $('albumIntro').classList.toggle('hidden',view==='modes'||todo);
+ $('albumHome').classList.toggle('hidden',!ready||view!=='home'||todo);
  $('workspace').classList.toggle('hidden',!ready||view!=='album');
  $('modesPage').classList.toggle('hidden',view!=='modes');
- $('todoPage').classList.toggle('hidden',view!=='todo');
- for(const [id,active] of [['homeTab',view==='home'||view==='album'],['todoTab',view==='todo'],['modesTab',view==='modes']]){
+ $('todoPage').classList.toggle('hidden',!todo);
+ $('currentModeName').textContent=selectedMode==='todo'?'To-do List':'Photo Album';
+ for(const [id,active] of [['homeTab',view!=='modes'],['modesTab',view==='modes']]){
   if(active)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current');
  }
+ $('photoAlbumMode').textContent=selectedMode==='photo'?'Open Photo Album':'Select Photo Album';
+ $('todoMode').textContent=selectedMode==='todo'?'Open To-do List':'Select To-do List';
+ if(snapshot)renderSidebar();
 }
 function coverKey(album){return String(album.updated_at||'')+':'+album.photo_count;}
 function renderHome(){
@@ -54,18 +69,19 @@ async function refreshCovers(version){
 async function openAlbum(id){if(busy)return;selected=id;view='album';applyView();try{await reload();}catch(e){notify(e.message,true);}}
 $('homeTab').onclick=()=>setView('home');
 $('modesTab').onclick=()=>setView('modes');
-$('photoAlbumMode').onclick=()=>setView('home');
+$('photoAlbumMode').onclick=()=>selectMode('photo');
 $('backToAlbums').onclick=()=>setView('home');
 $('albumCards').onclick=e=>{const card=e.target.closest('[data-album]');if(card)openAlbum(card.dataset.album);};
 
-function render(){const album=current();$('loading').classList.add('hidden');applyView();renderHome();$('albumNav').innerHTML=snapshot.albums.length?snapshot.albums.map(a=>'<button data-album="'+a.id+'" class="'+(a.id===selected?'selected':'')+'"'+(a.id===selected?' aria-current="true"':'')+'><span>'+esc(a.name)+'</span><span class="count">'+a.photo_count+'</span></button>').join(''):'<span class="note">No albums yet</span>';$('albumTitle').textContent=album?album.name:'Your first album';$('albumMeta').textContent=album?album.photo_count+' photo'+(album.photo_count===1?'':'s')+(snapshot.mode!=='todo'&&album.id===snapshot.activeAlbumId?' · Active on your frame':'')+albumUpdatedLabel(album):'Start with a few favorites.';$('noAlbums').classList.toggle('hidden',!!album);$('drop').classList.toggle('hidden',!album);$('albumActions').classList.toggle('hidden',!album);$('photoHint').classList.toggle('hidden',!photos.length);$('gallery').innerHTML=photos.map((p,i)=>'<article class="photo"><img src="'+esc(photoUrl(p))+'" alt="'+esc(p.name)+'" loading="lazy"><div class="photoBottom"><div class="photoName" title="'+esc(p.name)+'">'+esc(p.name)+'</div><div class="photoButtons"><button data-move="'+p.id+'" data-direction="-1" '+(i===0?'disabled':'')+' aria-label="Move '+esc(p.name)+' earlier">Earlier</button><button data-move="'+p.id+'" data-direction="1" '+(i===photos.length-1?'disabled':'')+' aria-label="Move '+esc(p.name)+' later">Later</button><button class="danger" data-delete="'+p.id+'" aria-label="Remove '+esc(p.name)+'">Remove</button></div></div></article>').join('');renderStatus();updatePreview();}
+function render(){const album=current();$('loading').classList.add('hidden');applyView();renderHome();renderSidebar();$('albumTitle').textContent=album?album.name:'Your first album';$('albumMeta').textContent=album?album.photo_count+' photo'+(album.photo_count===1?'':'s')+(snapshot.mode!=='todo'&&album.id===snapshot.activeAlbumId?' · Active on your frame':'')+albumUpdatedLabel(album):'Start with a few favorites.';$('noAlbums').classList.toggle('hidden',!!album);$('drop').classList.toggle('hidden',!album);$('albumActions').classList.toggle('hidden',!album);$('photoHint').classList.toggle('hidden',!photos.length);$('gallery').innerHTML=photos.map((p,i)=>'<article class="photo"><img src="'+esc(photoUrl(p))+'" alt="'+esc(p.name)+'" loading="lazy"><div class="photoBottom"><div class="photoName" title="'+esc(p.name)+'">'+esc(p.name)+'</div><div class="photoButtons"><button data-move="'+p.id+'" data-direction="-1" '+(i===0?'disabled':'')+' aria-label="Move '+esc(p.name)+' earlier">Earlier</button><button data-move="'+p.id+'" data-direction="1" '+(i===photos.length-1?'disabled':'')+' aria-label="Move '+esc(p.name)+' later">Later</button><button class="danger" data-delete="'+p.id+'" aria-label="Remove '+esc(p.name)+'">Remove</button></div></div></article>').join('');renderStatus();if(selectedMode==='photo')updatePreview();}
 async function updatePreview(){const active=snapshot.activeAlbumId;if(!active){$('frameImage').textContent='Choose an album to display.';return;}try{const list=active===selected?photos:await api('/api/photos?album='+active);if(snapshot.activeAlbumId!==active)return;const chosen=list.find(p=>p.id===snapshot.device?.photo_id)||list[0];$('frameImage').innerHTML=chosen?'<img src="'+esc(photoUrl(chosen))+'" alt="Active album preview">':'Add photos to your active album.';}catch(e){$('frameImage').textContent='Preview unavailable';}}
-async function reload(){const version=++loadVersion;const next=await api('/api/state');if(version!==loadVersion)return;snapshot=next;if(!snapshot.albums.some(a=>a.id===selected))selected=snapshot.activeAlbumId||snapshot.albums[0]?.id||null;const list=selected?await api('/api/photos?album='+selected):[];if(version!==loadVersion)return;photos=list;render();if(view==='home')refreshCovers(version);}
+async function reload(){const version=++loadVersion;const next=await api('/api/state');if(version!==loadVersion)return;snapshot=next;selectedMode=next.mode||'photo';if(!snapshot.albums.some(a=>a.id===selected))selected=snapshot.activeAlbumId||snapshot.albums[0]?.id||null;const list=selected&&selectedMode==='photo'?await api('/api/photos?album='+selected):[];if(version!==loadVersion)return;photos=list;render();if(todoHome())await reloadTodo();else if(view==='home')refreshCovers(version);}
 function openName(mode){if(busy)return;nameMode=mode;$('nameTitle').textContent=mode==='rename'?'A new name for this album.':'A name for these moments.';$('nameSubmit').textContent=mode==='rename'?'Save name':'Create album';$('albumName').value=mode==='rename'?current().name:'';$('nameDialog').showModal();$('albumName').focus();}
-for(const id of ['newAlbum','newAlbumSide','firstAlbum','newAlbumHome'])$(id).onclick=()=>openName('create');$('renameAlbum').onclick=()=>openName('rename');$('nameCancel').onclick=()=>$('nameDialog').close();$('nameForm').onsubmit=async e=>{e.preventDefault();$('nameSubmit').disabled=true;try{const name=$('albumName').value.trim();if(!name)throw Error('Please enter an album name.');if(nameMode==='create'){const r=await api('/api/albums',{method:'POST',body:{name}});selected=r.id;view='album';}else await api('/api/albums/'+selected,{method:'PATCH',body:{name}});$('nameDialog').close();await reload();notify(nameMode==='create'?'Your album is ready. Add a few favorites.':'Album renamed.');}catch(e){notify(e.message,true);}finally{$('nameSubmit').disabled=false;}};
+for(const id of ['newAlbum','firstAlbum','newAlbumHome'])$(id).onclick=()=>openName('create');$('renameAlbum').onclick=()=>openName('rename');$('nameCancel').onclick=()=>$('nameDialog').close();$('nameForm').onsubmit=async e=>{e.preventDefault();$('nameSubmit').disabled=true;try{const name=$('albumName').value.trim();if(!name)throw Error('Please enter an album name.');if(nameMode==='create'){const r=await api('/api/albums',{method:'POST',body:{name}});selected=r.id;view='album';}else await api('/api/albums/'+selected,{method:'PATCH',body:{name}});$('nameDialog').close();await reload();notify(nameMode==='create'?'Your album is ready. Add a few favorites.':'Album renamed.');}catch(e){notify(e.message,true);}finally{$('nameSubmit').disabled=false;}};
 function confirmDelete(title,text){$('confirmTitle').textContent=title;$('confirmText').textContent=text;$('confirmDialog').showModal();return new Promise(resolve=>{const finish=value=>{$('confirmDialog').close();resolve(value);};$('confirmOk').onclick=()=>finish(true);$('confirmCancel').onclick=()=>finish(false);$('confirmDialog').oncancel=e=>{e.preventDefault();finish(false);};});}
 $('deleteAlbum').onclick=async()=>{if(busy)return;const album=current();if(!await confirmDelete('Delete “'+album.name+'”?','This removes the album and its photos. If it is active, the frame will keep its last image until you select another album.'))return;try{await api('/api/albums/'+album.id,{method:'DELETE'});selected=null;view='home';await reload();notify('Album deleted.');}catch(e){notify(e.message,true);}};
-$('albumNav').onclick=e=>{const b=e.target.closest('[data-album]');if(b)openAlbum(b.dataset.album);};
+$('newAlbumSide').onclick=()=>selectedMode==='todo'?openTodoName(false):openName('create');
+$('albumNav').onclick=e=>{if(todoBusy||busy)return;const list=e.target.closest('[data-todo-list]');if(list){todoSelected=list.dataset.todoList;setView('home');return;}const b=e.target.closest('[data-album]');if(b)openAlbum(b.dataset.album);};
 $('gallery').onclick=async e=>{const b=e.target.closest('button');if(!b||busy||b.disabled)return;try{if(b.dataset.delete){const p=photos.find(p=>p.id===b.dataset.delete);if(!await confirmDelete('Remove this photo?',p.name+' will be removed from this album.'))return;b.disabled=true;await api('/api/photos/'+p.id,{method:'DELETE'});}else if(b.dataset.move){b.disabled=true;await api('/api/photos/'+b.dataset.move,{method:'PATCH',body:{direction:Number(b.dataset.direction)}});}await reload();}catch(e){b.disabled=false;notify(e.message,true);}};
 $('useAlbum').onclick=async()=>{const id=selected;$('useAlbum').disabled=true;try{await api('/api/settings',{method:'PATCH',body:{activeAlbumId:id,mode:'photo'}});await reload();notify('Album selected. Your frame will update when it’s online.');}catch(e){notify(e.message,true);$('useAlbum').disabled=false;}};
 $('duration').onchange=async()=>{const interval=Number($('duration').value);try{await api('/api/settings',{method:'PATCH',body:{intervalSeconds:interval}});snapshot.intervalSeconds=interval;notify('Photo duration updated.');}catch(e){$('duration').value=String(snapshot.intervalSeconds);notify(e.message,true);}};
@@ -83,7 +99,7 @@ async function reloadTodo(){
  if(!state.lists.some(list=>list.id===todoSelected))todoSelected=state.activeListId||state.lists[0]?.id||null;
  const items=todoSelected?await api('/api/todo/items?list='+todoSelected):[];
  if(version!==todoVersion)return;
- todoItems=items;renderTodo();
+ todoItems=items;renderTodo();renderSidebar();
 }
 function renderTodo(){
  const list=chosenTodo();
@@ -116,7 +132,7 @@ function openTodoName(rename){
  $('todoNameForm').dataset.rename=rename?'yes':'no';
  $('todoNameDialog').showModal();$('todoName').focus();
 }
-for(const id of ['todoMode','todoTab'])$(id).onclick=()=>setView('todo');
+$('todoMode').onclick=()=>selectMode('todo');
  $('todoNewList').onclick=()=>openTodoName(false);
  $('renameTodoList').onclick=()=>openTodoName(true);
  $('todoNameCancel').onclick=()=>$('todoNameDialog').close();
@@ -158,13 +174,13 @@ $('todoTaskForm').onsubmit=async event=>{
  await todoAction(async()=>{await api('/api/todo/items/'+item.id,{method:'PATCH',body:{text:$('todoTaskText').value.trim(),expectedUpdatedAt:item.updated_at}});$('todoTaskDialog').close();});
 };
 $('useTodoList').onclick=()=>todoAction(async()=>{await api('/api/settings',{method:'PATCH',body:{mode:'todo',activeListId:todoSelected}});await reload();notify('Your frame will show this list after its next sync.');});
-$('activatePhotoMode').onclick=async()=>{try{await api('/api/settings',{method:'PATCH',body:{mode:'photo'}});await reload();notify('Photo Album mode selected.');}catch(e){notify(e.message,true);}};
+
 $('downloadTodoFirmware').onclick=async()=>{
  const button=$('downloadTodoFirmware');button.disabled=true;
  try{const response=await FrameAuth.request('/api/firmware.zip');if(!response.ok)throw Error('Could not download the frame update.');const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=url;link.download='PictureFrame-Todo-Touch.zip';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
  catch(e){notify(e.message,true);}finally{button.disabled=false;}
 };
-setInterval(()=>{if(view==='todo'&&!todoBusy&&!$('todoNameDialog').open&&!$('todoTaskDialog').open&&!$('confirmDialog').open)reloadTodo().catch(e=>notify(e.message,true));},5000);
+setInterval(()=>{if(todoHome()&&!todoBusy&&!$('todoNameDialog').open&&!$('todoTaskDialog').open&&!$('confirmDialog').open)reloadTodo().catch(e=>notify(e.message,true));},5000);
 
 reload().catch(e=>{$('loading').textContent=e.message;notify(e.message,true);});setInterval(async()=>{if(busy||!snapshot)return;try{await reload();}catch(e){}},30000);
 
