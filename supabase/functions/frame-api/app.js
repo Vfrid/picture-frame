@@ -1,3 +1,4 @@
+import {todoRoute} from './todo.js';
 import {jpegDimensions} from './jpeg.js';
 import {zipStore} from './zip.js';
 import {FIRMWARE} from './firmware.generated.js';
@@ -27,6 +28,10 @@ export async function handle(request,env,fetcher=fetch){
   const {db,call,root,removeObjects}=services(env,fetcher),url=new URL(request.url),method=request.method;
   const path=url.pathname.replace(/^.*\/frame-api/,'')||'/';
   const authorization=request.headers.get('authorization')||'';
+  if(path.startsWith('/device/')){
+   if(!env.FRAME_TOKEN||env.FRAME_TOKEN.length<32||!await equal(authorization,'Bearer '+env.FRAME_TOKEN))fail('Invalid frame key.',401);
+   return finish(json(await todoRoute({request,path,db,call,device:true})));
+  }
   if(path==='/frame.jpg'&&method==='GET'){
    if(!env.FRAME_TOKEN||env.FRAME_TOKEN.length<32||!await equal(authorization,'Bearer '+env.FRAME_TOKEN))fail('Invalid frame key.',401);
    const settings=(await db('settings',{id:'eq.1',select:'*'}))[0];
@@ -45,9 +50,10 @@ export async function handle(request,env,fetcher=fetch){
   const user=await userResponse.json();validId(user.id);
   if(!(await db('frame_members',{user_id:'eq.'+user.id,select:'user_id'})).length)fail('This account has not been added to the frame. Complete the membership step in SETUP.md.',403);
   if(Number(request.headers.get('content-length')||0)>1500000)fail('Upload is too large.',413);
+  if(path.startsWith('/api/todo'))return finish(json(await todoRoute({request,path,db,call})));
   if(path==='/api/state'&&method==='GET'){
    const [albums,settings,device,counts]=await Promise.all([db('albums',{select:'*',order:'created_at.asc,id.asc'}),db('settings',{id:'eq.1',select:'*'}),db('device_status',{id:'eq.1',select:'*'}),db('photos',{select:'album_id'})]);
-   return finish(json({albums:albums.map(a=>({...a,photo_count:counts.filter(p=>p.album_id===a.id).length})),activeAlbumId:settings[0]?.active_album_id||null,intervalSeconds:settings[0]?.interval_seconds||300,device:device[0]||null}));
+   return finish(json({albums:albums.map(a=>({...a,photo_count:counts.filter(p=>p.album_id===a.id).length})),activeAlbumId:settings[0]?.active_album_id||null,intervalSeconds:settings[0]?.interval_seconds||300,device:device[0]||null,mode:settings[0]?.mode||'photo',activeListId:settings[0]?.active_list_id||null}));
   }
   if(path==='/api/albums'&&method==='POST'){
    const b=await request.json(),id=crypto.randomUUID();await db('albums',{},'POST',{id,name:nameOf(b.name)});await db('settings',{id:'eq.1',active_album_id:'is.null'},'PATCH',{active_album_id:id});return finish(json({id},201));
@@ -84,6 +90,8 @@ export async function handle(request,env,fetcher=fetch){
   }
   if(path==='/api/settings'&&method==='PATCH'){
    const b=await request.json(),patch={};
+   if(Object.hasOwn(b,'mode')){if(!['photo','todo'].includes(b.mode))fail('Invalid mode.');patch.mode=b.mode;}
+   if(Object.hasOwn(b,'activeListId')){if(b.activeListId!==null&&!(await db('todo_lists',{id:'eq.'+validId(b.activeListId),select:'id'})).length)fail('List not found.',404);patch.active_list_id=b.activeListId;}
    if(Object.hasOwn(b,'activeAlbumId')){if(b.activeAlbumId!==null&&!(await db('albums',{id:'eq.'+validId(b.activeAlbumId),select:'id'})).length)fail('Album not found.',404);patch.active_album_id=b.activeAlbumId;}
    if(Object.hasOwn(b,'intervalSeconds')){if(![30,60,300,900,3600].includes(b.intervalSeconds))fail('Choose a supported duration.');patch.interval_seconds=b.intervalSeconds;}
    await db('settings',{id:'eq.1'},'PATCH',patch);return finish(json({ok:true}));

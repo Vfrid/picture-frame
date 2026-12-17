@@ -5,11 +5,14 @@
 #include <JPEGDEC.h>
 #include <esp_heap_caps.h>
 #include <time.h>
+#include <atomic>
+#include <freertos/semphr.h>
 #include "config.h"
 #include "github_ca.h"
 #include "waveshare_lcd_port.h"
 #include "frame_wifi_setup.h"
 #include "frame_setup_screen.h"
+#include "frame_touch.h"
 
 static const int SCREEN_W = 800;
 static const int SCREEN_H = 480;
@@ -21,6 +24,14 @@ static String lastETag;
 static unsigned long lastAttempt = 0;
 static bool display_started = false;
 static bool photo_checked = false;
+static SemaphoreHandle_t frame_screen_mutex=nullptr;
+static std::atomic<bool> frame_network_paused(false);
+class FrameScreenGuard {
+public:
+ bool ok;
+ FrameScreenGuard():ok(frame_screen_mutex&&xSemaphoreTake(frame_screen_mutex,portMAX_DELAY)==pdTRUE){}
+ ~FrameScreenGuard(){if(ok)xSemaphoreGive(frame_screen_mutex);}
+};
 
 bool ensureFrameDisplay()
 {
@@ -35,7 +46,9 @@ bool ensureFrameDisplay()
 
 void showWifiSetup(const char *network, const char *password)
 {
-    if (!ensureFrameDisplay()) return;
+    frame_network_paused=true;
+    FrameScreenGuard guard;
+    if (!guard.ok||!ensureFrameDisplay()) return;
     frame_draw_setup_screen(canvas, network, password);
     waveshare_lcd_show(canvas);
 }
@@ -77,6 +90,8 @@ int drawJPEGBlock(JPEGDRAW *block)
 
 bool displayJPEG(uint8_t *data, size_t size)
 {
+    FrameScreenGuard guard;
+    if(!guard.ok||frame_network_paused.load())return false;
     if (!jpeg.openRAM(data, static_cast<int>(size), drawJPEGBlock)) {
         Serial.printf("Cannot open JPEG; decoder error %d\n", jpeg.getLastError());
         return false;
@@ -147,6 +162,14 @@ void fetchPhoto()
         http.end();
         return;
     }
+    if (status == 404 && !frame_network_paused.load()) {
+        FrameScreenGuard guard;
+        if(guard.ok&&canvas){
+            for(size_t i=0;i<800u*480u;++i)canvas[i]=0xEF7D;
+            frame_setup_text(canvas,35,170,"CHOOSE AN ALBUM ON THE WEBSITE",3,0x1947);
+            waveshare_lcd_show(canvas);
+        }
+    }
     if (status != HTTP_CODE_OK) {
         Serial.printf("Photo request failed: HTTP %d\n", status);
         if (status < 0) Serial.println(HTTPClient::errorToString(status));
@@ -178,32 +201,36 @@ void fetchPhoto()
     free(bytes);
 }
 
+#include "frame_todo_runtime.h"
+
 void setup()
 {
     Serial.begin(115200);
     delay(200);
-    Serial.println("Starting photo frame with phone Wi-Fi setup");
-    // Normal boot finishes Wi-Fi/NVS activity before starting the RGB panel.
-    frame_wifi_begin(WIFI_SSID, WIFI_PASSWORD, showWifiSetup);
-    if (WiFi.status() == WL_CONNECTED && !frame_wifi_portal_active()) {
-        delay(750);
-        if (ensureFrameDisplay()) {
-            fetchPhoto();
-            photo_checked = true;
-            lastAttempt = millis();
-        }
+    Serial.println("Starting Picture Frame: photo albums and touchscreen to-do lists");
+    frame_screen_mutex=xSemaphoreCreateMutex();
+    if(!frame_screen_mutex){Serial.println("Screen mutex allocation failed");return;}
+    frame_wifi_begin(WIFI_SSID,WIFI_PASSWORD,showWifiSetup);
+    if(!ensureFrameDisplay())return;
+    frame_touch_ready=frame_touch_begin();
+    frame_states=xQueueCreate(1,sizeof(FrameTodoState *));
+    frame_actions=xQueueCreate(1,sizeof(FrameAction));
+    if(!frame_states||!frame_actions){Serial.println("Task queue allocation failed");return;}
+    frame_network_paused=frame_wifi_portal_active();
+    if(!frame_network_paused.load()){
+        FrameScreenGuard guard;
+        for(size_t i=0;i<800u*480u;++i)canvas[i]=0xEF7D;
+        frame_setup_text(canvas,38,190,"CONNECTING TO YOUR FRAME...",3,0x1947);
+        waveshare_lcd_show(canvas);
     }
+    if(xTaskCreatePinnedToCore(frame_network_task,"frame-network",12288,nullptr,1,nullptr,0)!=pdPASS)
+        Serial.println("Network task could not start. Press RESET.");
 }
 
 void loop()
 {
     frame_wifi_process();
-    if (!frame_wifi_portal_active() && WiFi.status() == WL_CONNECTED) {
-        if (ensureFrameDisplay() && (!photo_checked || millis() - lastAttempt >= PHOTO_REFRESH_MS)) {
-            fetchPhoto();
-            photo_checked = true;
-            lastAttempt = millis();
-        }
-    }
+    frame_network_paused=frame_wifi_portal_active();
+    if(frame_states&&frame_actions&&!frame_network_paused.load())frame_process_tasks();
     delay(20);
 }
