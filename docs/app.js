@@ -115,8 +115,7 @@ function renderTodo(){
  $('useTodoList').disabled=!list||active||todoBusy;
  $('useTodoList').textContent=active?'This list is on the frame':'Display this list';
  $('todoFrameStatus').textContent=todoState.mode==='todo'?'Current frame mode: To-do List':'Current frame mode: Photo Album';
- const device=snapshot?.device,installed=device?.firmware_version==='todo-touch-1';
- $('todoFirmwareNote').textContent=installed?(device.touch_ready?'Touchscreen software is installed. Tap a checkbox on the frame to check or uncheck a task.':'Touchscreen software is installed, but the touch controller was not detected. Check that this is the touch version of the screen and its touch ribbon is connected.'):'Upload the touchscreen firmware once before using this mode on the frame. Download it below and keep your existing config.h.';
+ $('todoFirmwareNote').textContent='This frame is display-only. Check off tasks on the website and choose Display this list to show a list. Upload the display-only update once to remove touch controls and enable automatic pages.';
 }
 async function todoAction(action){
  if(todoBusy)return;
@@ -177,7 +176,7 @@ $('useTodoList').onclick=()=>todoAction(async()=>{await api('/api/settings',{met
 
 $('downloadTodoFirmware').onclick=async()=>{
  const button=$('downloadTodoFirmware');button.disabled=true;
- try{const response=await FrameAuth.request('/api/firmware.zip');if(!response.ok)throw Error('Could not download the frame update.');const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=url;link.download='PictureFrame-Todo-Touch.zip';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+ try{const response=await FrameAuth.request('/api/firmware.zip');if(!response.ok)throw Error('Could not download the frame update.');const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=url;link.download='PictureFrame-Display-Only.zip';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
  catch(e){notify(e.message,true);}finally{button.disabled=false;}
 };
 setInterval(()=>{if(todoHome()&&!todoBusy&&!$('todoNameDialog').open&&!$('todoTaskDialog').open&&!$('confirmDialog').open)reloadTodo().catch(e=>notify(e.message,true));},5000);

@@ -12,7 +12,6 @@
 #include "waveshare_lcd_port.h"
 #include "frame_wifi_setup.h"
 #include "frame_setup_screen.h"
-#include "frame_touch.h"
 
 static const int SCREEN_W = 800;
 static const int SCREEN_H = 480;
@@ -207,15 +206,13 @@ void setup()
 {
     Serial.begin(115200);
     delay(200);
-    Serial.println("Starting Picture Frame: photo albums and touchscreen to-do lists");
+    Serial.println("Starting Picture Frame: photo albums and display-only to-do lists");
     frame_screen_mutex=xSemaphoreCreateMutex();
     if(!frame_screen_mutex){Serial.println("Screen mutex allocation failed");return;}
     frame_wifi_begin(WIFI_SSID,WIFI_PASSWORD,showWifiSetup);
     if(!ensureFrameDisplay())return;
-    frame_touch_ready=frame_touch_begin();
     frame_states=xQueueCreate(1,sizeof(FrameTodoState *));
-    frame_actions=xQueueCreate(1,sizeof(FrameAction));
-    if(!frame_states||!frame_actions){Serial.println("Task queue allocation failed");return;}
+    if(!frame_states){Serial.println("Task queue allocation failed");return;}
     frame_network_paused=frame_wifi_portal_active();
     if(!frame_network_paused.load()){
         FrameScreenGuard guard;
@@ -231,6 +228,6 @@ void loop()
 {
     frame_wifi_process();
     frame_network_paused=frame_wifi_portal_active();
-    if(frame_states&&frame_actions&&!frame_network_paused.load())frame_process_tasks();
+    if(frame_states&&!frame_network_paused.load())frame_process_tasks();
     delay(20);
 }

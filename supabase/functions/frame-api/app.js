@@ -1,7 +1,7 @@
 import {todoRoute} from './todo.js';
 import {jpegDimensions} from './jpeg.js';
 import {zipStore} from './zip.js';
-import {FIRMWARE} from './firmware.generated.js';
+import {firmwareEntries} from './firmware.generated.js';
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
 const validId=id=>{if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id))fail('Invalid identifier.');return id;};
@@ -99,7 +99,7 @@ export async function handle(request,env,fetcher=fetch){
   if(path==='/api/firmware.zip'&&method==='GET'){
    if(!env.FRAME_TOKEN||env.FRAME_TOKEN.length<32)fail('Set the FRAME_TOKEN backend secret first.',503);
    const config='#pragma once\n// Keep this file private. Enter your 2.4 GHz Wi-Fi details below.\nstatic const char WIFI_SSID[] = "YOUR_WIFI_NAME";\nstatic const char WIFI_PASSWORD[] = "YOUR_WIFI_PASSWORD";\nstatic const char PHOTO_URL[] = '+JSON.stringify(root+'/functions/v1/frame-api/frame.jpg')+';\nstatic const char FRAME_TOKEN[] = '+JSON.stringify(env.FRAME_TOKEN)+';\nstatic const unsigned long PHOTO_REFRESH_MS = 15000;\n';
-   const entries=FIRMWARE.map(([n,d])=>[n,Uint8Array.from(atob(d),c=>c.charCodeAt(0))]);entries.push(['AlbumPhotoFrame/config.h',new TextEncoder().encode(config)]);
+   const entries=(await firmwareEntries()).map(([n,d])=>[n,Uint8Array.from(atob(d),c=>c.charCodeAt(0))]);entries.push(['AlbumPhotoFrame/config.h',new TextEncoder().encode(config)]);
    return finish(new Response(zipStore(entries),{headers:{'content-type':'application/zip','content-disposition':'attachment; filename="AlbumPhotoFrame.zip"','cache-control':'no-store'}}));
   }
   return finish(json({error:'Not found.'},404));

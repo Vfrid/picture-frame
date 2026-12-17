@@ -11,11 +11,8 @@ public:
  void *reallocate(void *pointer,size_t size) override{return heap_caps_realloc(pointer,size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);}
 };
 static FramePsramAllocator frame_json_allocator;
-struct FrameAction {bool select_list;bool done;char id[37];char list_id[37];char revision[48];};
-static QueueHandle_t frame_states=nullptr,frame_actions=nullptr;
-static std::atomic<bool> frame_network_ok(false),frame_pending(false);
-static std::atomic<int> frame_save_result(0);
-static bool frame_touch_ready=false;
+static QueueHandle_t frame_states=nullptr;
+static std::atomic<bool> frame_network_ok(false);
 static FrameTodoState *frame_current=nullptr;
 static int frame_page=0;
 
@@ -48,7 +45,7 @@ static int frame_json_request(const char *path,const char *method,const String &
 static FrameTodoState *frame_load_state()
 {
  JsonDocument document(&frame_json_allocator);
- if(frame_json_request(frame_touch_ready?"/device/state?touch=1":"/device/state?touch=0","GET","",&document)!=200)return nullptr;
+ if(frame_json_request("/device/state?touch=0&v=todo-display-1","GET","",&document)!=200)return nullptr;
  if(!document["mode"].is<const char *>()||!document["lists"].is<JsonArray>()||!document["items"].is<JsonArray>())return nullptr;
  JsonArray lists=document["lists"].as<JsonArray>(),items=document["items"].as<JsonArray>();
  if(lists.size()>64||items.size()>100)return nullptr;
@@ -69,16 +66,6 @@ static void frame_network_task(void *)
  unsigned long next_poll=0;bool previous_todo=true;
  for(;;){
   if(WiFi.status()!=WL_CONNECTED||frame_network_paused.load()){frame_network_ok=false;vTaskDelay(pdMS_TO_TICKS(100));continue;}
-  FrameAction action{};const bool acting=xQueueReceive(frame_actions,&action,0)==pdTRUE;
-  if(acting){
-   JsonDocument request;
-   String path;
-   if(action.select_list){path="/device/select-list";request["listId"]=action.id;request["expectedListId"]=action.list_id[0]?action.list_id:nullptr;}
-   else{path=String("/device/items/")+action.id;request["listId"]=action.list_id;request["done"]=action.done;request["expectedUpdatedAt"]=action.revision;}
-   String body;serializeJson(request,body);
-   const int result=frame_json_request(path.c_str(),action.select_list?"POST":"PATCH",body);
-   frame_save_result=result==200?0:result==409?2:3;next_poll=0;
-  }
   const unsigned long now=millis();
   if(next_poll==0||static_cast<int32_t>(now-next_poll)>=0){
    FrameTodoState *state=frame_load_state();frame_network_ok=state!=nullptr;
@@ -94,18 +81,13 @@ static void frame_network_task(void *)
    }
    next_poll=millis()+5000;
   }
-  if(acting)frame_pending=false;
   vTaskDelay(pdMS_TO_TICKS(25));
  }
 }
 static const char *frame_todo_status()
 {
- if(frame_pending.load())return "SAVING...";
- if(!frame_network_ok.load())return "OFFLINE - RECONNECT TO SAVE CHANGES";
- if(frame_save_result.load()==2)return "CHANGED ELSEWHERE - SYNCED. TAP AGAIN IF NEEDED.";
- if(frame_save_result.load()==3)return "CHANGE NOT CONFIRMED. CHECK THE LIST AND TRY AGAIN.";
- if(!frame_touch_ready)return "TOUCH NOT DETECTED - USE THE WEBSITE";
- return "TAP A TASK TO CHECK OR UNCHECK IT";
+ if(!frame_network_ok.load())return "Offline - showing the last saved list.";
+ return "Check off tasks on the website.";
 }
 static void frame_render_tasks()
 {
@@ -115,38 +97,24 @@ static void frame_render_tasks()
 }
 static void frame_process_tasks()
 {
- static bool last_online=false,last_pending=false;static int last_result=-1;
+ static bool last_online=false;
+ static uint32_t page_since=0;
  FrameTodoState *next=nullptr;bool redraw=false;
+ const uint32_t now=millis();
  if(xQueueReceive(frame_states,&next,0)==pdTRUE){
+  const bool new_list=!frame_current||strcmp(frame_current->active_id,next->active_id)!=0||frame_current->todo!=next->todo;
   redraw=!frame_current||frame_current->fingerprint!=next->fingerprint;
-  if(!frame_current||strcmp(frame_current->active_id,next->active_id)!=0)frame_page=0;
+  if(new_list){frame_page=0;page_since=now;}
   if(frame_current)heap_caps_free(frame_current);frame_current=next;
-  const int pages=frame_todo_pages(next->item_count);if(frame_page>=pages)frame_page=pages-1;
+  const int pages=frame_todo_pages(next->item_count);
+  if(frame_page>=pages){frame_page=pages-1;page_since=now;}
  }
- const bool online=frame_network_ok.load(),pending=frame_pending.load();const int result=frame_save_result.load();
- if(last_online!=online||last_pending!=pending||last_result!=result)redraw=true;
- last_online=online;last_pending=pending;last_result=result;
+ const bool online=frame_network_ok.load();
+ if(last_online!=online)redraw=true;
+ last_online=online;
+ if(frame_current&&frame_current->todo&&!frame_network_paused.load()){
+  const int page=frame_todo_auto_page(frame_page,frame_current->item_count,now,page_since);
+  if(page!=frame_page){frame_page=page;page_since=now;redraw=true;}
+ }
  if(redraw)frame_render_tasks();
- int x=0,y=0;const bool tapped=frame_touch_poll(x,y);
- if(!tapped||!frame_current||!frame_current->todo||frame_network_paused.load()||pending)return;
- if(y>=418&&y<456&&x>=180&&x<620){
-  const int pages=frame_todo_pages(frame_current->item_count);
-  if(x<350&&frame_page>0)--frame_page;
-  if(x>=450&&frame_page+1<pages)++frame_page;
-  frame_render_tasks();return;
- }
- if(!online)return;
- FrameAction action{};snprintf(action.list_id,sizeof(action.list_id),"%s",frame_current->active_id);
- const int row=frame_todo_hit_row(x,y,frame_page,frame_current->item_count);
- if(row>=0){
-  const auto &item=frame_current->items[row];action.done=!item.done;
-  snprintf(action.id,sizeof(action.id),"%s",item.id);snprintf(action.revision,sizeof(action.revision),"%s",item.revision);
- }else if(y>=418&&y<456&&(x<180||x>=620)&&frame_current->list_count){
-  int index=-1;for(int i=0;i<frame_current->list_count;++i)if(strcmp(frame_current->lists[i].id,frame_current->active_id)==0)index=i;
-  index=index<0?(x<180?frame_current->list_count-1:0):(index+(x<180?-1:1)+frame_current->list_count)%frame_current->list_count;
-  action.select_list=true;snprintf(action.id,sizeof(action.id),"%s",frame_current->lists[index].id);
- }else return;
- frame_pending=true;frame_save_result=0;
- if(xQueueSend(frame_actions,&action,0)!=pdTRUE){frame_pending=false;frame_save_result=3;}
- frame_render_tasks();
 }

@@ -11,7 +11,7 @@ export async function todoRoute({request,path,db,call,device=false}){
   if(path==='/device/state'&&method==='GET'){
    const [state,lists]=await Promise.all([settings(),db('todo_lists',{select:'id,name,updated_at',order:'created_at.asc,id.asc'})]);
    const active=lists.find(list=>list.id===state.active_list_id)||null;
-   await db('device_status',{},'POST',{id:1,last_seen:new Date().toISOString(),firmware_version:'todo-touch-1',touch_ready:url.searchParams.get('touch')==='1'});
+   await db('device_status',{},'POST',{id:1,last_seen:new Date().toISOString(),firmware_version:url.searchParams.get('v')==='todo-display-1'?'todo-display-1':'todo-touch-1',touch_ready:url.searchParams.get('touch')==='1'});
    return {mode:state.mode||'photo',lists,activeList:active,items:state.mode==='todo'&&active?await itemsFor(active.id):[]};
   }
   if(path==='/device/select-list'&&method==='POST'){
