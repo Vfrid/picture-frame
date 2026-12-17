@@ -119,6 +119,7 @@ frame_members. Do not remove those checks from app.js.
 5. In config.h, enter your 2.4 GHz Wi-Fi name/password. Keep PHOTO_URL and FRAME_TOKEN
    as supplied. This personalized config.h must stay private.
 6. Keep JPEGDEC by Larry Bank and your existing display libraries installed.
+   Also install WiFiManager by tzapu, version 2.0.17 or newer, for phone Wi-Fi setup.
 7. Keep your working board settings: ESP32S3 Dev Module, 16MB flash, OPI PSRAM,
    QIO 80MHz, USB CDC On Boot Disabled, and your working UART1 port.
 8. Upload, then press RESET. If Connecting stalls, hold BOOT, press/release RESET,
@@ -165,3 +166,13 @@ https://supabase.com/pricing
 https://supabase.com/docs/guides/functions/auth
 https://supabase.com/docs/guides/functions/secrets
 https://supabase.com/docs/guides/functions/deploy
+
+## Gift recipient Wi-Fi setup
+
+The latest firmware supports Wi-Fi changes from a phone. At a new home, wait up to
+30 seconds for the on-screen setup card. Join the password-protected FRAMESETUP-XXXX
+network using the password displayed, open http://192.168.4.1, and choose Configure
+WiFi to enter the home's 2.4 GHz credentials. The frame saves them and restarts.
+To force setup, press RESET, wait about one second, then press RESET again.
+No account is invited or emailed by the Wi-Fi setup process. Website membership
+is separate and can still be added when the gift is ready.

@@ -8,6 +8,8 @@
 #include "config.h"
 #include "github_ca.h"
 #include "waveshare_lcd_port.h"
+#include "frame_wifi_setup.h"
+#include "frame_setup_screen.h"
 
 static const int SCREEN_W = 800;
 static const int SCREEN_H = 480;
@@ -17,6 +19,26 @@ static JPEGDEC jpeg;
 static int photoX = 0, photoY = 0;
 static String lastETag;
 static unsigned long lastAttempt = 0;
+static bool display_started = false;
+static bool photo_checked = false;
+
+bool ensureFrameDisplay()
+{
+    if (display_started) return canvas != nullptr;
+    waveshare_lcd_init();
+    display_started = true;
+    canvas = static_cast<uint16_t *>(heap_caps_malloc(SCREEN_W * SCREEN_H * sizeof(uint16_t),
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!canvas) Serial.println("PSRAM allocation failed. Enable OPI PSRAM.");
+    return canvas != nullptr;
+}
+
+void showWifiSetup(const char *network, const char *password)
+{
+    if (!ensureFrameDisplay()) return;
+    frame_draw_setup_screen(canvas, network, password);
+    waveshare_lcd_show(canvas);
+}
 
 // HTTPClient writes decoded HTTP bodies here, including chunked responses.
 class ImageStream : public Stream {
@@ -99,7 +121,7 @@ bool ensureClock()
 void fetchPhoto()
 {
     if (WiFi.status() != WL_CONNECTED) {
-        Serial.println("Waiting for Wi-Fi; check config.h and use a 2.4 GHz network.");
+        Serial.println("Waiting for saved Wi-Fi; setup opens automatically if needed.");
         WiFi.reconnect();
         return;
     }
@@ -118,7 +140,7 @@ void fetchPhoto()
     http.collectHeaders(headers, 1);
     http.addHeader("Authorization", String("Bearer ") + FRAME_TOKEN);
     if (lastETag.length()) http.addHeader("If-None-Match", lastETag);
-    Serial.println("Checking GitHub photo...");
+    Serial.println("Checking album photo...");
     int status = http.GET();
     if (status == 304) {
         Serial.println("Photo unchanged");
@@ -159,38 +181,29 @@ void fetchPhoto()
 void setup()
 {
     Serial.begin(115200);
-    delay(1000);
-    Serial.println("Starting Wi-Fi photo frame");
-    waveshare_lcd_init();
-    canvas = static_cast<uint16_t *>(heap_caps_malloc(SCREEN_W * SCREEN_H * sizeof(uint16_t),
-                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (!canvas) {
-        Serial.println("PSRAM allocation failed. Enable OPI PSRAM, then upload again.");
-        return;
+    delay(200);
+    Serial.println("Starting photo frame with phone Wi-Fi setup");
+    // Normal boot finishes Wi-Fi/NVS activity before starting the RGB panel.
+    frame_wifi_begin(WIFI_SSID, WIFI_PASSWORD, showWifiSetup);
+    if (WiFi.status() == WL_CONNECTED && !frame_wifi_portal_active()) {
+        delay(750);
+        if (ensureFrameDisplay()) {
+            fetchPhoto();
+            photo_checked = true;
+            lastAttempt = millis();
+        }
     }
-    if (strcmp(WIFI_SSID, "YOUR_WIFI_NAME") == 0) {
-        Serial.println("First edit WIFI_SSID and WIFI_PASSWORD in config.h, then upload again.");
-        return;
-    }
-    WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(true);
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    Serial.println("Connecting to Wi-Fi...");
-    unsigned long start = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) delay(250);
-    if (WiFi.status() == WL_CONNECTED) {
-        Serial.print("Connected; local address: ");
-        Serial.println(WiFi.localIP());
-    }
-    fetchPhoto();
-    lastAttempt = millis();
 }
 
 void loop()
 {
-    if (canvas && strcmp(WIFI_SSID, "YOUR_WIFI_NAME") != 0 && millis() - lastAttempt >= PHOTO_REFRESH_MS) {
-        fetchPhoto();
-        lastAttempt = millis();
+    frame_wifi_process();
+    if (!frame_wifi_portal_active() && WiFi.status() == WL_CONNECTED) {
+        if (ensureFrameDisplay() && (!photo_checked || millis() - lastAttempt >= PHOTO_REFRESH_MS)) {
+            fetchPhoto();
+            photo_checked = true;
+            lastAttempt = millis();
+        }
     }
     delay(20);
 }

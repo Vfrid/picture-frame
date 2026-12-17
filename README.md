@@ -29,6 +29,16 @@ If you edit firmware, run npm run build, redeploy the backend function and downl
 new software from the site; then upload it to the physical frame. Normal album,
 photo and duration changes reach the running frame without another Arduino upload.
 
+## Phone Wi-Fi setup
+
+The firmware now supports password-protected phone setup using WiFiManager by tzapu
+(install version 2.0.17 or newer in Arduino). At a new home, an on-screen card shows
+FRAMESETUP-XXXX, its setup password and http://192.168.4.1. Select the home network
+there; the frame saves it locally and restarts into the existing albums.
+To request setup manually, press RESET, wait about one second, then RESET again.
+See firmware/AlbumPhotoFrame/README.md for installation and recovery details.
+The display's 12 MHz clock and instant changes are preserved.
+
 ## Privacy and gift setup
 
 Create only your own sign-in initially. The backend validates every user session
